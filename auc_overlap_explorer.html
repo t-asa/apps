@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AUCと分布の重なり</title>
+<style>
+  :root{
+    --bg:#F5F5F2; --panel:#FFFFFF; --ink:#1C1C1A; --sub:#6A6A64;
+    --line:#E4E3DE; --line2:#CFCEC7;
+    --c0:#2C6FB8; --c0soft:#E7F0F9;
+    --c1:#D2632A; --c1soft:#FAEEE5;
+    --ovl:#6C63C4; --ovlsoft:#ECEBF8;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--sans);
+    line-height:1.65; -webkit-font-smoothing:antialiased;
+    padding:32px 20px 48px;
+  }
+  .wrap{max-width:900px; margin:0 auto}
+  header{margin-bottom:22px}
+  h1{font-size:22px; font-weight:600; margin:0 0 4px; letter-spacing:.01em}
+  .lead{color:var(--sub); font-size:14px; margin:0}
+  .formula{
+    font-family:var(--mono); font-size:13px; color:var(--sub);
+    margin-top:10px; padding:8px 12px; background:var(--panel);
+    border:1px solid var(--line); border-radius:8px; display:inline-block;
+  }
+  .panel{
+    background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    padding:20px 22px; margin-bottom:16px;
+  }
+  .modebar{display:flex; gap:8px; margin-bottom:16px}
+  .modebar button{
+    font-family:var(--sans); font-size:13px; color:var(--sub);
+    background:var(--bg); border:1px solid var(--line2); border-radius:20px;
+    padding:6px 16px; cursor:pointer; transition:.12s;
+  }
+  .modebar button:hover{border-color:var(--ink)}
+  .modebar button[aria-pressed="true"]{background:var(--ink); color:#fff; border-color:var(--ink)}
+  .modebar button:focus-visible{outline:2px solid var(--c0); outline-offset:2px}
+  .ctl{display:flex; align-items:center; gap:16px; margin-bottom:20px}
+  .ctl label{font-size:14px; color:var(--sub); min-width:120px; font-family:var(--mono)}
+  .ctl output{font-family:var(--mono); font-size:26px; font-weight:600; min-width:88px; text-align:right}
+  input[type=range]{
+    -webkit-appearance:none; appearance:none; flex:1; height:5px;
+    background:var(--line2); border-radius:3px; outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:20px; height:20px; border-radius:50%;
+    background:var(--ink); cursor:pointer; border:3px solid #fff;
+    box-shadow:0 0 0 1px var(--line2);
+  }
+  input[type=range]::-moz-range-thumb{
+    width:16px; height:16px; border-radius:50%; background:var(--ink);
+    cursor:pointer; border:3px solid #fff;
+  }
+  input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--c0)}
+  .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px}
+  .stat{background:var(--bg); border-radius:10px; padding:12px 14px}
+  .stat .k{font-size:12px; color:var(--sub); margin-bottom:2px}
+  .stat .v{font-family:var(--mono); font-size:24px; font-weight:600}
+  .plots{display:grid; grid-template-columns:1.5fr 1fr; gap:18px}
+  @media(max-width:620px){.plots{grid-template-columns:1fr}}
+  .plot h2{font-size:13px; font-weight:500; color:var(--sub); margin:0 0 8px}
+  canvas{width:100%; display:block}
+  .bench{margin-top:6px}
+  .bench h2{font-size:13px; font-weight:500; color:var(--sub); margin:0 0 10px}
+  .strip{position:relative; height:44px; border-radius:8px; overflow:hidden;
+    display:flex; border:1px solid var(--line)}
+  .band{flex:1; display:flex; align-items:center; justify-content:center;
+    font-size:11px; color:var(--ink); border-right:1px solid rgba(255,255,255,.7);
+    text-align:center; padding:0 2px}
+  .band:last-child{border-right:none}
+  .marker{position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--ink);
+    transition:left .08s linear}
+  .marker::after{content:''; position:absolute; top:-2px; left:-4px;
+    border:5px solid transparent; border-top-color:var(--ink)}
+  .scale{display:flex; justify-content:space-between; font-family:var(--mono);
+    font-size:11px; color:var(--sub); margin-top:4px}
+  .note{font-size:12.5px; color:var(--sub); margin-top:18px; line-height:1.6}
+  .note code{font-family:var(--mono); background:var(--bg); padding:1px 5px; border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AUC と 2クラス出力分布の重なり</h1>
+    <p class="lead">等分散の正規分布を仮定したとき、AUC が分布の分離・重なりとどう対応するかを操作しながら確認できます。</p>
+    <div class="formula">AUC = Φ( d / √2 )　（ d = Cohen's d, 標準化平均差 ）</div>
+  </header>
+
+  <div class="panel">
+    <div class="modebar" role="group" aria-label="操作モード">
+      <button id="mode-auc" aria-pressed="true">AUC で指定</button>
+      <button id="mode-d" aria-pressed="false">分離度 d で指定</button>
+    </div>
+
+    <div class="ctl">
+      <label id="slabel" for="slider">AUC</label>
+      <input type="range" id="slider" min="0.50" max="0.99" step="0.01" value="0.80"
+             aria-label="AUC">
+      <output id="sout" for="slider">0.80</output>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">AUC</div><div class="v" id="s-auc">0.80</div></div>
+      <div class="stat"><div class="k">Cohen's d</div><div class="v" id="s-d">1.19</div></div>
+      <div class="stat"><div class="k">重なり OVL</div><div class="v" id="s-ovl">55%</div></div>
+      <div class="stat"><div class="k">評価</div><div class="v" id="s-lab" style="font-size:19px">excellent</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="plots">
+      <div class="plot">
+        <h2>出力分布の重なり（青 = Class 0, 橙 = Class 1, 紫 = 重なり）</h2>
+        <canvas id="dist" height="260"></canvas>
+      </div>
+      <div class="plot">
+        <h2>ROC 曲線</h2>
+        <canvas id="roc" height="260"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel bench">
+    <h2>目安（Hosmer &amp; Lemeshow）— 現在の AUC の位置</h2>
+    <div class="strip" id="strip">
+      <div class="band" style="background:#F0EFEA">弁別なし相当</div>
+      <div class="band" style="background:#FAEEE5">poor</div>
+      <div class="band" style="background:#FCF3E4">acceptable</div>
+      <div class="band" style="background:#EAF3EC">excellent</div>
+      <div class="band" style="background:#E7F0F9">outstanding</div>
+      <div class="marker" id="marker" style="left:60%"></div>
+    </div>
+    <div class="scale"><span>0.50</span><span>0.60</span><span>0.70</span><span>0.80</span><span>0.90</span><span>1.00</span></div>
+    <p class="note">
+      この目安は慣習であり分野依存です。個人差・心理特性の予測では小さめの AUC でも実質的に有意味な一方、臨床的意思決定では 0.8 でも不十分とされることがあります。<br>
+      重なり係数 <code>OVL = 2·Φ(−d/2)</code> に注目すると、「excellent」とされる AUC 0.8 でも分布は約 55% 重なります。群レベルの弁別と個人レベルの予測可能性のギャップを示すのに使えます。<br>
+      なお本ツールは等分散正規を仮定しています。分散が異なる場合は <code>AUC = Φ((μ₁−μ₀)/√(σ₀²+σ₁²))</code> と一般化でき、ROC は非対称（フック状）になります。
+    </p>
+  </div>
+</div>
+
+<script>
+(function(){
+  function erf(x){var s=x<0?-1:1;x=Math.abs(x);var t=1/(1+0.3275911*x);
+    var y=1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x);
+    return s*y;}
+  function Phi(x){return 0.5*(1+erf(x/Math.SQRT2));}
+  function phi(x){return Math.exp(-0.5*x*x)/Math.sqrt(2*Math.PI);}
+  function PhiInv(p){
+    var a=[-3.969683028665376e+01,2.209460984245205e+02,-2.759285104469687e+02,1.383577518672690e+02,-3.066479806614716e+01,2.506628277459239e+00];
+    var b=[-5.447609879822406e+01,1.615858368580409e+02,-1.556989798598866e+02,6.680131188771972e+01,-1.328068155288572e+01];
+    var c=[-7.784894002430293e-03,-3.223964580411365e-01,-2.400758277161838e+00,-2.549732539343734e+00,4.374664141464968e+00,2.938163982698783e+00];
+    var d=[7.784695709041462e-03,3.224671290700398e-01,2.445134137142996e+00,3.754408661907416e+00];
+    var pl=0.02425,ph=1-pl,q,r;
+    if(p<pl){q=Math.sqrt(-2*Math.log(p));return(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);}
+    if(p<=ph){q=p-0.5;r=q*q;return(((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);}
+    q=Math.sqrt(-2*Math.log(1-p));return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);
+  }
+  var C0="#2C6FB8",C1="#D2632A",OV="#6C63C4",LINE="#CFCEC7",MUT="#6A6A64";
+
+  function ctxOf(id){
+    var cv=document.getElementById(id), dpr=window.devicePixelRatio||1;
+    var w=cv.clientWidth, h=cv.clientHeight;
+    cv.width=w*dpr; cv.height=h*dpr;
+    var ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0);
+    return {ctx:ctx,w:w,h:h};
+  }
+  function drawDist(d){
+    var s=ctxOf('dist'),ctx=s.ctx,w=s.w,h=s.h,pad=8,bot=h-16;
+    ctx.clearRect(0,0,w,h);
+    var lo=-3.9,hi=d+3.9,span=hi-lo,peak=phi(0);
+    var X=function(x){return pad+(x-lo)/span*(w-2*pad);};
+    var Y=function(y){return bot-y/peak*(bot-pad-8);};
+    ctx.beginPath();
+    for(var i=0;i<=260;i++){var x=lo+span*i/260;var yy=Math.min(phi(x),phi(x-d));i?ctx.lineTo(X(x),Y(yy)):ctx.moveTo(X(x),Y(yy));}
+    ctx.lineTo(X(hi),bot);ctx.lineTo(X(lo),bot);ctx.closePath();
+    ctx.fillStyle=OV;ctx.globalAlpha=0.3;ctx.fill();ctx.globalAlpha=1;
+    function curve(mu,col){ctx.beginPath();for(var i=0;i<=260;i++){var x=lo+span*i/260;i?ctx.lineTo(X(x),Y(phi(x-mu))):ctx.moveTo(X(x),Y(phi(x-mu)));}ctx.strokeStyle=col;ctx.lineWidth=2.2;ctx.stroke();}
+    curve(0,C0);curve(d,C1);
+    ctx.beginPath();ctx.moveTo(pad,bot);ctx.lineTo(w-pad,bot);ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.stroke();
+  }
+  function drawRoc(d){
+    var s=ctxOf('roc'),ctx=s.ctx,w=s.w,h=s.h,m=24;
+    ctx.clearRect(0,0,w,h);
+    var X=function(x){return m+x*(w-m-8);},Y=function(y){return (h-m)-y*(h-m-8);};
+    ctx.strokeStyle=LINE;ctx.lineWidth=1;ctx.strokeRect(m,8,w-m-8,h-m-8);
+    ctx.beginPath();ctx.moveTo(X(0),Y(0));ctx.lineTo(X(1),Y(1));ctx.setLineDash([4,4]);ctx.strokeStyle=MUT;ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();
+    for(var i=0;i<=220;i++){var t=6.5-13*i/220;var fpr=1-Phi(t),tpr=1-Phi(t-d);i?ctx.lineTo(X(fpr),Y(tpr)):ctx.moveTo(X(fpr),Y(tpr));}
+    ctx.strokeStyle=OV;ctx.lineWidth=2.6;ctx.stroke();
+    ctx.font='11px ui-monospace,monospace';ctx.fillStyle=MUT;ctx.textBaseline='top';
+    ctx.fillText('FPR',w/2-10,h-14);
+    ctx.save();ctx.translate(10,h/2+10);ctx.rotate(-Math.PI/2);ctx.fillText('TPR',0,0);ctx.restore();
+  }
+  function label(a){
+    if(a<0.6)return'弁別なし';
+    if(a<0.7)return'poor';
+    if(a<0.8)return'acceptable';
+    if(a<0.9)return'excellent';
+    return'outstanding';
+  }
+
+  var mode='auc';
+  var slider=document.getElementById('slider'),sout=document.getElementById('sout'),slabel=document.getElementById('slabel');
+
+  function render(auc,d){
+    var ovl=2*Phi(-d/2);
+    document.getElementById('s-auc').textContent=auc.toFixed(3);
+    document.getElementById('s-d').textContent=d.toFixed(2);
+    document.getElementById('s-ovl').textContent=Math.round(ovl*100)+'%';
+    document.getElementById('s-lab').textContent=label(auc);
+    var pos=Math.max(0,Math.min(1,(auc-0.5)/0.5));
+    document.getElementById('marker').style.left=(pos*100)+'%';
+    drawDist(d);drawRoc(d);
+  }
+  function fromSlider(){
+    var v=parseFloat(slider.value);
+    if(mode==='auc'){var auc=v,d=Math.SQRT2*PhiInv(auc);sout.textContent=auc.toFixed(2);render(auc,d);}
+    else{var d2=v,auc2=Phi(d2/Math.SQRT2);sout.textContent=d2.toFixed(2);render(auc2,d2);}
+  }
+  function setMode(m){
+    mode=m;
+    document.getElementById('mode-auc').setAttribute('aria-pressed',m==='auc');
+    document.getElementById('mode-d').setAttribute('aria-pressed',m==='d');
+    if(m==='auc'){slabel.textContent='AUC';slider.min=0.50;slider.max=0.99;slider.step=0.01;slider.value=0.80;slider.setAttribute('aria-label','AUC');}
+    else{slabel.textContent="Cohen's d";slider.min=0;slider.max=3.5;slider.step=0.05;slider.value=1.19;slider.setAttribute('aria-label',"Cohen's d");}
+    fromSlider();
+  }
+  slider.addEventListener('input',fromSlider);
+  document.getElementById('mode-auc').addEventListener('click',function(){setMode('auc');});
+  document.getElementById('mode-d').addEventListener('click',function(){setMode('d');});
+  window.addEventListener('resize',fromSlider);
+  fromSlider();
+})();
+</script>
+</body>
+</html>
